@@ -8,7 +8,6 @@ use PhpMqtt\Client\ConnectionSettings;
 use App\Models\Device;
 use App\Models\PostureReading;
 use App\Models\MonitoringSession;
-use Carbon\Carbon;
 
 class MqttSubscribeCommand extends Command
 {
@@ -63,49 +62,44 @@ class MqttSubscribeCommand extends Command
                 // Update device online status
                 $device->update(['is_online' => true, 'last_seen_at' => now()]);
 
-                // Cari sesi monitoring yang sedang aktif
-                $session = MonitoringSession::whereNull('ended_at')->latest('started_at')->first();
+                $session = MonitoringSession::ensureActive();
 
-                if ($session) {
-                    // Map status dari ESP v4.0 (BAIK/BURUK/TRIGGERED) ke DB enum (good/warning/bad)
-                    $espStatus = strtoupper($data['status'] ?? 'BAIK');
-                    $statusMap = [
-                        'BAIK' => 'good',
-                        'BURUK' => 'bad',
-                        'TRIGGERED' => 'bad',
-                    ];
-                    $status = $statusMap[$espStatus] ?? 'good';
+                // Map status dari ESP v4.0 (BAIK/BURUK/TRIGGERED) ke DB enum (good/warning/bad)
+                $espStatus = strtoupper($data['status'] ?? 'BAIK');
+                $statusMap = [
+                    'BAIK' => 'good',
+                    'BURUK' => 'bad',
+                    'TRIGGERED' => 'bad',
+                ];
+                $status = $statusMap[$espStatus] ?? 'good';
 
-                    // Deviation dari ESP (sudut penyimpangan dari baseline)
-                    $deviation = $data['deviation'] ?? 0;
+                // Deviation dari ESP (sudut penyimpangan dari baseline)
+                $deviation = $data['deviation'] ?? 0;
 
-                    // Fallback: jika deviation tidak ada, hitung dari pitch+roll
-                    if (!isset($data['deviation'])) {
-                        $deviation = abs($data['pitch']) + abs($data['roll']);
-                    }
-
-                    // Warning threshold: deviation 10-15°
-                    if ($status === 'good' && abs($deviation) > 10) {
-                        $status = 'warning';
-                    }
-
-                    PostureReading::create([
-                        'session_id' => $session->id,
-                        'device_id' => $device->id,
-                        'pitch' => $data['pitch'],
-                        'roll' => $data['roll'],
-                        'yaw' => $data['yaw'] ?? 0,
-                        'deviation' => $deviation,
-                        'status' => $status,
-                        'timer_state' => $data['timer_state'] ?? null,
-                        'recorded_at' => now(),
-                    ]);
-
-                    $timerLabel = $data['timer_state'] ?? '-';
-                    $this->info("[{$topic}] {$data['device_id']} → DB: dev={$deviation}° status={$status} timer={$timerLabel}");
-                } else {
-                    $this->warn("Data masuk dari MQTT, tapi tidak ada sesi monitoring aktif di web!");
+                // Fallback: jika deviation tidak ada, hitung dari pitch+roll
+                if (!isset($data['deviation'])) {
+                    $deviation = abs($data['pitch']) + abs($data['roll']);
                 }
+
+                // Warning threshold: deviation 10-15°
+                if ($status === 'good' && abs($deviation) > 10) {
+                    $status = 'warning';
+                }
+
+                PostureReading::create([
+                    'session_id' => $session->id,
+                    'device_id' => $device->id,
+                    'pitch' => $data['pitch'],
+                    'roll' => $data['roll'],
+                    'yaw' => $data['yaw'] ?? 0,
+                    'deviation' => $deviation,
+                    'status' => $status,
+                    'timer_state' => $data['timer_state'] ?? null,
+                    'recorded_at' => now(),
+                ]);
+
+                $timerLabel = $data['timer_state'] ?? '-';
+                $this->info("[{$topic}] {$data['device_id']} → DB: dev={$deviation}° status={$status} timer={$timerLabel}");
             }, 1);
 
             // Subscribe ke heartbeat

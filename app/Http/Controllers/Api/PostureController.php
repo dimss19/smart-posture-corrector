@@ -328,6 +328,7 @@ class PostureController extends Controller
      */
     public function getDashboardSummary(Request $request)
     {
+        $activeSession = MonitoringSession::ensureActive();
         $today = Carbon::today();
 
         // Today's sessions
@@ -425,6 +426,7 @@ class PostureController extends Controller
             'weekly_chart' => $weeklyChart,
             'devices' => $devices,
             'today_sessions' => $todaySessions->count(),
+            'active_session_id' => $activeSession->id,
         ]);
     }
 
@@ -518,6 +520,108 @@ class PostureController extends Controller
                 ['value' => 0, 'label' => 'Beep-beep', 'desc' => 'Dua denyut pendek berulang'],
                 ['value' => 1, 'label' => 'Beep panjang', 'desc' => 'Satu getaran panjang berulang'],
                 ['value' => 2, 'label' => 'Eskalasi', 'desc' => 'Intensitas naik bertahap'],
+            ],
+        ]);
+    }
+
+    // ==========================================
+    // TOLERANCE SETTINGS (MQTT PUBLISH)
+    // ==========================================
+
+    /**
+     * POST /api/tolerance/settings — Send Cobb tolerance level to ESP32 via MQTT
+     * Body: { tol: 0-2 }
+     *   0=Ringan (10°), 1=Sedang (25°), 2=Berat (40°)
+     */
+    public function setToleranceSettings(Request $request)
+    {
+        $request->validate([
+            'tol' => 'required|integer|min:0|max:2',
+        ]);
+
+        $anyOnline = Device::whereNotNull('last_seen_at')
+            ->where('last_seen_at', '>=', Carbon::now()->subSeconds(15))
+            ->exists();
+
+        if (!$anyOnline) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Gagal mengirim: Perangkat ESP32 tidak tersambung (Offline).',
+            ], 400);
+        }
+
+        $tolLabels = ['Ringan (10°–24°)', 'Sedang (25°–39°)', 'Berat (>40°)'];
+        $thrBad = [10, 25, 40];
+        $thrGood = [8, 20, 35];
+        $tol = $request->tol;
+
+        $payload = json_encode(['tol' => $tol]);
+
+        try {
+            $config = config('mqtt');
+
+            $connectionSettings = (new ConnectionSettings)
+                ->setUsername($config['username'])
+                ->setPassword($config['password'])
+                ->setKeepAliveInterval($config['keep_alive'])
+                ->setConnectTimeout(5);
+
+            $mqtt = new MqttClient(
+                $config['host'],
+                $config['port'],
+                $config['client_id'] . '-publish-' . uniqid()
+            );
+
+            $mqtt->connect($connectionSettings, true);
+            $mqtt->publish('smartposture/set/tolerance', $payload, 1);
+            $mqtt->disconnect();
+
+            return response()->json([
+                'success' => true,
+                'message' => 'Toleransi sudut berhasil dikirim ke perangkat',
+                'data' => [
+                    'tol' => $tol,
+                    'tol_label' => $tolLabels[$tol],
+                    'thr_bad' => $thrBad[$tol],
+                    'thr_good' => $thrGood[$tol],
+                ],
+            ]);
+        } catch (\Exception $e) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Gagal mengirim ke perangkat: ' . $e->getMessage(),
+            ], 500);
+        }
+    }
+
+    /**
+     * GET /api/tolerance/settings — Cobb tolerance options (sync with firmware)
+     */
+    public function getToleranceSettings()
+    {
+        return response()->json([
+            'options' => [
+                [
+                    'value' => 0,
+                    'label' => 'Ringan',
+                    'range' => '10°–24°',
+                    'degrees' => 10,
+                    'desc' => 'Pantau & fisioterapi',
+                ],
+                [
+                    'value' => 1,
+                    'label' => 'Sedang',
+                    'range' => '25°–39°',
+                    'degrees' => 25,
+                    'desc' => 'Biasanya brace',
+                ],
+                [
+                    'value' => 2,
+                    'label' => 'Berat',
+                    'range' => '>40°',
+                    'degrees' => 40,
+                    'desc' => 'Risiko gangguan / operasi',
+                ],
             ],
         ]);
     }

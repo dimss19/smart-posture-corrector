@@ -4,7 +4,7 @@ import axios from 'axios'
 
 import Overview from './Pages/Overview'
 import History from './Pages/History'
-import Settings from './Pages/Settings'
+import Settings, { TOLERANCE_OPTIONS } from './Pages/Settings'
 import Device from './Pages/Device'
 
 export default function Dashboard({ user, onLogout }) {
@@ -13,10 +13,15 @@ export default function Dashboard({ user, onLogout }) {
   const [collapsed, setCollapsed] = useState(true)
   const [currentAngle, setCurrentAngle] = useState(0)
   const [bottomAngle, setBottomAngle] = useState(0)
-  const [angleThreshold, setAngleThreshold] = useState(() => {
-    const saved = localStorage.getItem('angleThreshold')
-    return saved !== null ? parseInt(saved) : 25
+  const [tolIdx, setTolIdx] = useState(() => {
+    const savedTol = localStorage.getItem('tolIdx')
+    if (savedTol !== null) return parseInt(savedTol)
+    const old = localStorage.getItem('angleThreshold')
+    if (old === '40') return 2
+    if (old === '25' || old === '30') return 1
+    return 0
   })
+  const angleThreshold = TOLERANCE_OPTIONS[tolIdx]?.degrees ?? 10
   const [isOnline, setIsOnline] = useState(false)
   const [historyData, setHistoryData] = useState([])
   const [chartData, setChartData] = useState({ top: [], bottom: [] })
@@ -32,6 +37,7 @@ export default function Dashboard({ user, onLogout }) {
   const [isNotifOpen, setIsNotifOpen] = useState(false)
   const isBadPostureRef = useRef(false)
   const isInitialLoadRef = useRef(true)
+  const activeSessionIdRef = useRef(null)
   const [toastNotif, setToastNotif] = useState(null)
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false)
   const notifRef = useRef(null)
@@ -96,6 +102,10 @@ export default function Dashboard({ user, onLogout }) {
         alertsCount: data.stats?.alertsCount ?? 0,
       })
 
+      if (data.active_session_id) {
+        activeSessionIdRef.current = data.active_session_id
+      }
+
       // Fetch recent readings for history table
       const readingsRes = await axios.get('/api/readings', { params: { per_page: 50 } })
       const readings = readingsRes.data?.data ?? []
@@ -131,6 +141,10 @@ export default function Dashboard({ user, onLogout }) {
 
   async function handleLogout() {
     try {
+      if (activeSessionIdRef.current) {
+        await axios.post(`/api/sessions/${activeSessionIdRef.current}/end`)
+        activeSessionIdRef.current = null
+      }
       await axios.get('/sanctum/csrf-cookie')
       await axios.post('/api/logout')
     } catch (error) {
@@ -141,8 +155,11 @@ export default function Dashboard({ user, onLogout }) {
     }
   }
 
-  function saveThreshold(val) {
-    localStorage.setItem('angleThreshold', val)
+  function saveTolerance(index) {
+    const opt = TOLERANCE_OPTIONS[index] ?? TOLERANCE_OPTIONS[0]
+    localStorage.setItem('tolIdx', String(index))
+    localStorage.setItem('angleThreshold', String(opt.degrees))
+    setTolIdx(index)
   }
 
   // Minimalist Icons
@@ -359,9 +376,9 @@ export default function Dashboard({ user, onLogout }) {
 
               {currentPage === 'settings' && (
                 <Settings
-                  angleThreshold={angleThreshold}
-                  setAngleThreshold={setAngleThreshold}
-                  saveThreshold={saveThreshold}
+                  tolIdx={tolIdx}
+                  setTolIdx={setTolIdx}
+                  saveTolerance={saveTolerance}
                   isOnline={isOnline}
                 />
               )}

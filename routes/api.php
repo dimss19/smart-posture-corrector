@@ -47,3 +47,7 @@ Route::post('/alerts', [PostureController::class, 'createAlert']);
 // --- Vibration Settings (MQTT Publish to ESP32) ---
 Route::get('/vibro/settings', [PostureController::class, 'getVibroSettings']);
 Route::post('/vibro/settings', [PostureController::class, 'setVibroSettings']);
+
+// --- Tolerance Settings (MQTT Publish to ESP32) ---
+Route::get('/tolerance/settings', [PostureController::class, 'getToleranceSettings']);
+Route::post('/tolerance/settings', [PostureController::class, 'setToleranceSettings']);
